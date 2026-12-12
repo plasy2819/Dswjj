@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>对话链接夹 - 树状版 (带备份)</title>
+<title>对话链接夹 - 高级管理版</title>
 <style>
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   body {
@@ -18,6 +18,7 @@
   button.ghost { background: #e5e7eb; color: #1f2328; }
   button.danger { background: #fee2e2; color: #dc2626; }
   button.small { padding: 4px 8px; font-size: 12px; }
+  button.warning { background: #fef3c7; color: #d97706; }
   
   .top-bar { margin-bottom: 16px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center;}
   .sync-bar {
@@ -51,7 +52,7 @@
   }
   .folder-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .folder-title { font-weight: 600; font-size: 14px; color: #111827; word-break: break-all; flex: 1; }
-  .folder-actions { display: flex; gap: 4px; flex-shrink: 0; }
+  .folder-actions { display: flex; gap: 4px; flex-shrink: 0; flex-wrap: wrap; justify-content: flex-end; }
   
   .link-item {
     display: flex; align-items: center; gap: 6px; 
@@ -61,7 +62,7 @@
     flex: 1; font-size: 13px; color: #2563eb; font-weight: 500; text-decoration: none;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
-  .link-actions { display: flex; gap: 4px; flex-shrink: 0; }
+  .link-actions { display: flex; gap: 4px; flex-shrink: 0; flex-wrap: wrap; justify-content: flex-end; }
   .empty-hint { font-size: 12px; color: #9ca3af; padding: 8px 0; }
   
   .toast {
@@ -76,12 +77,11 @@
 
 <h1>对话链接夹</h1>
 
-<!-- 备份同步区 -->
 <div class="sync-bar">
-  <span>跨设备同步：导出后在另一台设备导入</span>
+  <span>导入时自动合并，不会覆盖</span>
   <div>
     <button id="exportBtn" class="ghost" style="font-size:12px;">导出备份</button>
-    <button id="importBtn" class="ghost" style="font-size:12px;">导入备份</button>
+    <button id="importBtn" class="ghost" style="font-size:12px;">导入并合并</button>
     <input type="file" id="fileInput" accept=".json" style="display:none;">
   </div>
 </div>
@@ -91,19 +91,17 @@
   <button id="toggleLinkBtn" type="button" class="ghost">+ 添加链接</button>
 </div>
 
-<!-- 新建文件夹面板 -->
 <div class="form-panel" id="folderForm">
   <h3>新建根文件夹</h3>
   <input type="text" id="folderNameInput" placeholder="输入文件夹名称">
   <button class="submit-btn" id="saveFolderBtn" type="button">确认新建</button>
 </div>
 
-<!-- 添加链接面板 -->
 <div class="form-panel" id="linkForm">
   <h3>添加新对话链接</h3>
   <input type="text" id="linkTitleInput" placeholder="对话标题（如：化学笔记）">
   <input type="url" id="linkUrlInput" placeholder="粘贴对话链接 https://...">
-  <input type="text" id="linkFolderInput" placeholder="放入哪个文件夹（输入名字，支持子文件夹）">
+  <input type="text" id="linkFolderInput" placeholder="放入哪个文件夹（直接输入名字）">
   <button class="submit-btn" id="saveLinkBtn" type="button">确认添加</button>
 </div>
 
@@ -112,8 +110,8 @@
 
 <script>
 (function () {
-  // 升级到 v7
-  const STORAGE_KEY = 'ds_links_v7';
+  // 升级版本号 v9
+  const STORAGE_KEY = 'ds_links_v9'; 
   let data = JSON.parse(localStorage.getItem(STORAGE_KEY)) || { folders: [{ name: '默认文件夹', links: [], children: [] }] };
 
   const foldersContainer = document.getElementById('foldersContainer');
@@ -121,7 +119,6 @@
   const linkForm = document.getElementById('linkForm');
   const toastEl = document.getElementById('toast');
 
-  // 数据结构清洗
   function normalizeData() {
     function traverse(folders) {
       folders.forEach(f => {
@@ -149,6 +146,30 @@
     renderFolderList(data.folders, foldersContainer);
   }
 
+  // --- 辅助查找函数 ---
+  function findFolderByName(folders, name) {
+    for (let f of folders) {
+      if (f.name === name) return f;
+      const found = findFolderByName(f.children, name);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  function findParentFolder(folders, targetName, parent = null) {
+    for (let i = 0; i < folders.length; i++) {
+        if (folders[i].name === targetName) {
+            return { folder: folders[i], parentArray: folders, index: i, parentFolder: parent };
+        }
+        if (folders[i].children && folders[i].children.length > 0) {
+            let result = findParentFolder(folders[i].children, targetName, folders[i]);
+            if (result) return result;
+        }
+    }
+    return null;
+  }
+
+  // --- 渲染逻辑 ---
   function renderFolderList(folders, container) {
     folders.forEach((folder, fIndex) => {
       const folderDiv = document.createElement('div');
@@ -163,6 +184,53 @@
 
       const actions = document.createElement('div');
       actions.className = 'folder-actions';
+
+      // 改名
+      const renameBtn = document.createElement('button');
+      renameBtn.className = 'warning small'; renameBtn.textContent = '改';
+      renameBtn.onclick = () => {
+        const newName = prompt('重命名文件夹：', folder.name);
+        if (newName && newName.trim() && newName.trim() !== folder.name) {
+          folder.name = newName.trim();
+          save(); render(); toast('✅ 文件夹已重命名');
+        }
+      };
+
+      // 移动文件夹（打包带走）
+      const moveBtn = document.createElement('button');
+      moveBtn.className = 'ghost small'; moveBtn.textContent = '移';
+      moveBtn.onclick = () => {
+        const targetName = prompt(`要把文件夹“${folder.name}”及其所有内容移动到哪个文件夹下？（输入目标文件夹名字）\n留空则移动到根目录`, '');
+        if (targetName === null) return; // 取消操作
+        
+        const targetStr = targetName.trim();
+        const res = findParentFolder(data.folders, folder.name);
+        if (!res) return;
+
+        if (targetStr === '') {
+          // 移动到根目录
+          if (res.parentArray === data.folders) return toast('已经在根目录了');
+          res.parentArray.splice(res.index, 1);
+          data.folders.push(res.folder);
+        } else {
+          // 移动到子目录
+          if (targetStr === folder.name) return toast('不能移动到自身');
+          const targetFolder = findFolderByName(data.folders, targetStr);
+          if (!targetFolder) return toast('❌ 找不到目标文件夹');
+          
+          // 防止死循环：不能把父文件夹移入自己的子文件夹
+          let check = targetFolder;
+          while(check) {
+            if (check.name === folder.name) return toast('❌ 不能移入自身的子文件夹');
+            const parentRes = findParentFolder(data.folders, check.name);
+            check = parentRes ? parentRes.parentFolder : null;
+          }
+
+          res.parentArray.splice(res.index, 1);
+          targetFolder.children.push(res.folder);
+        }
+        save(); render(); toast('✅ 文件夹移动成功');
+      };
 
       const upBtn = document.createElement('button');
       upBtn.className = 'ghost small'; upBtn.textContent = '↑';
@@ -191,7 +259,7 @@
       const addSubBtn = document.createElement('button');
       addSubBtn.className = 'ghost small'; addSubBtn.textContent = '+子';
       addSubBtn.onclick = () => {
-        const name = prompt(`在“${folder.name}”里新建子文件夹，名字是：`);
+        const name = prompt(`新建子文件夹，名字是：`);
         if (name && name.trim()) {
           folder.children.push({ name: name.trim(), links: [], children: [] });
           save(); render();
@@ -201,13 +269,13 @@
       const delBtn = document.createElement('button');
       delBtn.className = 'danger small'; delBtn.textContent = '删';
       delBtn.onclick = () => {
-        if (confirm(`确认删除文件夹“${folder.name}”及其所有子内容？`)) {
+        if (confirm(`确认删除文件夹“${folder.name}”及其所有内容？`)) {
           folders.splice(fIndex, 1);
           save(); render();
         }
       };
 
-      actions.append(upBtn, downBtn, addSubBtn, delBtn);
+      actions.append(renameBtn, moveBtn, upBtn, downBtn, addSubBtn, delBtn);
       head.append(title, actions);
       folderDiv.appendChild(head);
 
@@ -225,30 +293,36 @@
           const linkActions = document.createElement('div');
           linkActions.className = 'link-actions';
 
-          const lUp = document.createElement('button');
-          lUp.className = 'ghost small'; lUp.textContent = '↑';
-          if (lIndex === 0) { lUp.disabled = true; lUp.style.opacity = '0.3'; }
-          lUp.onclick = (e) => {
+          // 改名
+          const lRename = document.createElement('button');
+          lRename.className = 'warning small'; lRename.textContent = '改';
+          lRename.onclick = (e) => {
             e.preventDefault();
-            if (lIndex > 0) {
-              const temp = folder.links[lIndex - 1];
-              folder.links[lIndex - 1] = folder.links[lIndex];
-              folder.links[lIndex] = temp;
-              save(); render();
+            const newTitle = prompt('修改链接标题：', link.title);
+            if (newTitle && newTitle.trim()) {
+              link.title = newTitle.trim();
+              save(); render(); toast('✅ 标题已更新');
             }
           };
 
-          const lDown = document.createElement('button');
-          lDown.className = 'ghost small'; lDown.textContent = '↓';
-          if (lIndex === folder.links.length - 1) { lDown.disabled = true; lDown.style.opacity = '0.3'; }
-          lDown.onclick = (e) => {
+          // 移动链接
+          const lMove = document.createElement('button');
+          lMove.className = 'ghost small'; lMove.textContent = '移';
+          lMove.onclick = (e) => {
             e.preventDefault();
-            if (lIndex < folder.links.length - 1) {
-              const temp = folder.links[lIndex + 1];
-              folder.links[lIndex + 1] = folder.links[lIndex];
-              folder.links[lIndex] = temp;
-              save(); render();
-            }
+            const targetStr = prompt(`把“${link.title}”移动到哪个文件夹？`, '');
+            if (targetStr === null) return;
+            const targetName = targetStr.trim();
+            if (!targetName) return;
+            if (targetName === folder.name) return toast('已经在这个文件夹里了');
+            
+            const targetFolder = findFolderByName(data.folders, targetName);
+            if (!targetFolder) return toast('❌ 找不到目标文件夹');
+
+            // 删除原位置，加入新位置
+            folder.links.splice(lIndex, 1);
+            targetFolder.links.push(link);
+            save(); render(); toast('✅ 链接已移动');
           };
 
           const copyBtn = document.createElement('button');
@@ -263,7 +337,7 @@
             save(); render();
           };
 
-          linkActions.append(lUp, lDown, copyBtn, delLink);
+          linkActions.append(lRename, lMove, copyBtn, delLink);
           item.append(titleLink, linkActions);
           folderDiv.appendChild(item);
         });
@@ -299,75 +373,60 @@
     document.body.removeChild(ta);
   }
 
-  function findFolderByName(folders, name) {
-    for (let f of folders) {
-      if (f.name === name) return f;
-      const found = findFolderByName(f.children, name);
-      if (found) return found;
-    }
-    return null;
+  // --- 导入导出与合并 ---
+  function mergeFolders(localFolders, importedFolders) {
+    importedFolders.forEach(impFolder => {
+      let existingFolder = localFolders.find(f => f.name === impFolder.name);
+      if (existingFolder) {
+        impFolder.links.forEach(impLink => {
+          const exists = existingFolder.links.some(l => l.url === impLink.url);
+          if (!exists) existingFolder.links.push(impLink);
+        });
+        if (impFolder.children && impFolder.children.length > 0) {
+          mergeFolders(existingFolder.children, impFolder.children);
+        }
+      } else {
+        localFolders.push(impFolder);
+      }
+    });
   }
 
-  // ---------------- 核心：导入与导出功能 ----------------
-  
-  // 导出功能
   document.getElementById('exportBtn').onclick = () => {
-    // 把 JSON 数据转成字符串
     const dataStr = JSON.stringify(data, null, 2);
-    // 生成 Blob 对象
     const blob = new Blob([dataStr], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
-    
-    // 创建虚拟下载链接
     const a = document.createElement('a');
     a.href = url;
-    // 文件名带时间戳，防止覆盖
-    const date = new Date().toISOString().slice(0,10);
-    a.download = `对话链接夹备份_${date}.json`;
+    a.download = `链接夹备份_${new Date().toISOString().slice(0,10)}.json`;
     document.body.appendChild(a);
     a.click();
-    
-    // 清理
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-    toast('✅ 备份文件已下载');
+    toast('✅ 已导出');
   };
 
-  // 导入功能（点击按钮触发隐藏的 input file）
-  document.getElementById('importBtn').onclick = () => {
-    document.getElementById('fileInput').click();
-  };
+  document.getElementById('importBtn').onclick = () => document.getElementById('fileInput').click();
 
-  // 处理文件选择后的读取
   document.getElementById('fileInput').onchange = (e) => {
     const file = e.target.files[0];
     if (!file) return;
-
     const reader = new FileReader();
     reader.onload = (event) => {
       try {
         const importedData = JSON.parse(event.target.result);
-        // 简单校验一下数据格式对不对
-        if (importedData && importedData.folders) {
-          data = importedData;
-          normalizeData(); // 兼容清洗
-          save();
-          render();
-          toast('✅ 导入成功！');
+        if (importedData && Array.isArray(importedData.folders)) {
+          mergeFolders(data.folders, importedData.folders);
+          save(); render(); toast('✅ 导入并合并成功！');
         } else {
-          toast('❌ 文件格式不正确');
+          toast('❌ 格式错误');
         }
-      } catch (err) {
-        toast('❌ 解析文件失败');
-      }
-      // 清空 input，保证下次选同一个文件也能触发
+      } catch (err) { toast('❌ 解析失败'); }
       e.target.value = '';
     };
     reader.readAsText(file);
   };
 
-  // ---------------- UI 交互 ----------------
-
+  // --- UI 交互 ---
   document.getElementById('toggleFolderBtn').onclick = () => {
     folderForm.classList.toggle('show');
     linkForm.classList.remove('show');
@@ -383,7 +442,6 @@
     document.activeElement.blur();
     const name = document.getElementById('folderNameInput').value.trim();
     if (!name) return toast('请输入名称');
-    
     data.folders.push({ name: name, links: [], children: [] });
     save(); render();
     document.getElementById('folderNameInput').value = '';
@@ -408,7 +466,6 @@
 
     folder.links.push({ title: titleInput || '未命名对话', url: urlInput });
     save(); render();
-    
     document.getElementById('linkTitleInput').value = '';
     document.getElementById('linkUrlInput').value = '';
     linkForm.classList.remove('show');
