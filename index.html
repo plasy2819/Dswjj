@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>对话链接夹 - 树状版</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0; padding: 16px; font-family: system-ui, -apple-system, sans-serif;
+    background: #f4f5f7; color: #1f2328; min-height: 100vh;
+  }
+  h1 { font-size: 18px; margin: 0 0 12px; }
+  button {
+    border: none; border-radius: 6px; padding: 6px 10px; font-size: 13px;
+    background: #2563eb; color: #fff; cursor: pointer; font-weight: 500;
+  }
+  button.ghost { background: #e5e7eb; color: #1f2328; }
+  button.danger { background: #fee2e2; color: #dc2626; }
+  button.small { padding: 4px 8px; font-size: 12px; }
+  
+  .top-bar { margin-bottom: 16px; display: flex; gap: 8px; flex-wrap: wrap; }
+  
+  /* 展开面板区 */
+  .form-panel {
+    background: #fff; padding: 12px; border-radius: 12px; margin-bottom: 16px;
+    box-shadow: 0 1px 3px rgba(0,0,0,.08); border: 1px solid #e5e7eb;
+    display: none;
+  }
+  .form-panel.show { display: block; }
+  .form-panel h3 { font-size: 14px; margin: 0 0 8px; color: #374151; }
+  input {
+    width: 100%; padding: 10px; border: 1px solid #d1d5db; border-radius: 6px; 
+    font-size: 15px; margin-bottom: 10px;
+  }
+  .submit-btn { width: 100%; padding: 12px; font-size: 15px; }
+
+  /* 树状容器 */
+  .folder-container { margin-bottom: 12px; }
+  
+  .folder {
+    background: #fff; border-radius: 10px; padding: 10px;
+    box-shadow: 0 1px 3px rgba(0,0,0,.08); border: 1px solid #e5e7eb;
+    margin-bottom: 8px;
+  }
+  
+  /* 嵌套子文件夹的样式：左侧缩进+虚线边框 */
+  .subfolder-container {
+    margin-left: 16px;
+    padding-left: 12px;
+    border-left: 2px dashed #cbd5e1;
+    margin-top: 8px;
+  }
+
+  .folder-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .folder-title { font-weight: 600; font-size: 14px; color: #111827; word-break: break-all; flex: 1; }
+  
+  .folder-actions { display: flex; gap: 4px; flex-shrink: 0; }
+  
+  /* 链接列表 */
+  .link-item {
+    display: flex; align-items: center; gap: 6px; 
+    padding: 8px 0; border-top: 1px solid #f3f4f6; margin-top: 6px;
+  }
+  .link-title {
+    flex: 1; font-size: 13px; color: #2563eb; font-weight: 500; text-decoration: none;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .link-actions { display: flex; gap: 4px; flex-shrink: 0; }
+  
+  .empty-hint { font-size: 12px; color: #9ca3af; padding: 8px 0; }
+  
+  .toast {
+    position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
+    background: #111827; color: #fff; padding: 10px 16px; border-radius: 8px;
+    font-size: 13px; opacity: 0; pointer-events: none; transition: opacity .2s; z-index: 10000;
+  }
+  .toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+
+<h1>对话链接夹</h1>
+
+<div class="top-bar">
+  <button id="toggleFolderBtn" type="button">+ 新建根文件夹</button>
+  <button id="toggleLinkBtn" type="button" class="ghost">+ 添加链接</button>
+</div>
+
+<!-- 新建文件夹面板 -->
+<div class="form-panel" id="folderForm">
+  <h3>新建根文件夹</h3>
+  <input type="text" id="folderNameInput" placeholder="输入文件夹名称">
+  <button class="submit-btn" id="saveFolderBtn" type="button">确认新建</button>
+</div>
+
+<!-- 添加链接面板 -->
+<div class="form-panel" id="linkForm">
+  <h3>添加新对话链接</h3>
+  <input type="text" id="linkTitleInput" placeholder="对话标题（如：化学笔记）">
+  <input type="url" id="linkUrlInput" placeholder="粘贴对话链接 https://...">
+  <input type="text" id="linkFolderInput" placeholder="放入哪个文件夹（输入名字，支持子文件夹）">
+  <button class="submit-btn" id="saveLinkBtn" type="button">确认添加</button>
+</div>
+
+<div id="foldersContainer"></div>
+<div class="toast" id="toast"></div>
+
+<script>
+(function () {
+  // 升级版本号到 v6，全面支持树状结构
+  const STORAGE_KEY = 'ds_links_v6';
+  let data = JSON.parse(localStorage.getItem(STORAGE_KEY)) || { folders: [{ name: '默认文件夹', links: [], children: [] }] };
+
+  const foldersContainer = document.getElementById('foldersContainer');
+  const folderForm = document.getElementById('folderForm');
+  const linkForm = document.getElementById('linkForm');
+  const toastEl = document.getElementById('toast');
+
+  // 补全旧数据结构（如果是之前创建的没有 children 属性）
+  function normalizeData() {
+    function traverse(folders) {
+      folders.forEach(f => {
+        if (!f.links) f.links = [];
+        if (!f.children) f.children = [];
+        traverse(f.children);
+      });
+    }
+    traverse(data.folders);
+  }
+  normalizeData();
+
+  function save() {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+  }
+
+  function toast(msg) {
+    toastEl.textContent = msg;
+    toastEl.classList.add('show');
+    setTimeout(() => toastEl.classList.remove('show'), 2000);
+  }
+
+  // 渲染树形结构
+  function render() {
+    foldersContainer.innerHTML = '';
+    renderFolderList(data.folders, foldersContainer);
+  }
+
+  // 核心：递归渲染文件夹
+  function renderFolderList(folders, container) {
+    folders.forEach((folder, fIndex) => {
+      const folderDiv = document.createElement('div');
+      folderDiv.className = 'folder';
+
+      // 文件夹头部
+      const head = document.createElement('div');
+      head.className = 'folder-head';
+      
+      const title = document.createElement('span');
+      title.className = 'folder-title';
+      title.textContent = folder.name + ' (' + folder.links.length + ')';
+
+      // 文件夹操作按钮组
+      const actions = document.createElement('div');
+      actions.className = 'folder-actions';
+
+      // 上移
+      const upBtn = document.createElement('button');
+      upBtn.className = 'ghost small'; upBtn.textContent = '↑';
+      if (fIndex === 0) { upBtn.disabled = true; upBtn.style.opacity = '0.3'; }
+      upBtn.onclick = () => {
+        if (fIndex > 0) {
+          const temp = folders[fIndex - 1];
+          folders[fIndex - 1] = folders[fIndex];
+          folders[fIndex] = temp;
+          save(); render();
+        }
+      };
+
+      // 下移
+      const downBtn = document.createElement('button');
+      downBtn.className = 'ghost small'; downBtn.textContent = '↓';
+      if (fIndex === folders.length - 1) { downBtn.disabled = true; downBtn.style.opacity = '0.3'; }
+      downBtn.onclick = () => {
+        if (fIndex < folders.length - 1) {
+          const temp = folders[fIndex + 1];
+          folders[fIndex + 1] = folders[fIndex];
+          folders[fIndex] = temp;
+          save(); render();
+        }
+      };
+
+      // 新建子文件夹
+      const addSubBtn = document.createElement('button');
+      addSubBtn.className = 'ghost small'; addSubBtn.textContent = '+子';
+      addSubBtn.onclick = () => {
+        const name = prompt(`在“${folder.name}”里新建子文件夹，名字是：`);
+        if (name && name.trim()) {
+          folder.children.push({ name: name.trim(), links: [], children: [] });
+          save(); render();
+        }
+      };
+
+      // 删除文件夹
+      const delBtn = document.createElement('button');
+      delBtn.className = 'danger small'; delBtn.textContent = '删';
+      delBtn.onclick = () => {
+        if (confirm(`确认删除文件夹“${folder.name}”及其所有子内容？`)) {
+          folders.splice(fIndex, 1);
+          save(); render();
+        }
+      };
+
+      actions.append(upBtn, downBtn, addSubBtn, delBtn);
+      head.append(title, actions);
+      folderDiv.appendChild(head);
+
+      // 链接列表渲染
+      if (folder.links.length > 0) {
+        folder.links.forEach((link, lIndex) => {
+          const item = document.createElement('div');
+          item.className = 'link-item';
+
+          const titleLink = document.createElement('a');
+          titleLink.className = 'link-title';
+          titleLink.href = link.url;
+          titleLink.target = '_blank';
+          titleLink.textContent = link.title;
+
+          const linkActions = document.createElement('div');
+          linkActions.className = 'link-actions';
+
+          // 链接上移
+          const lUp = document.createElement('button');
+          lUp.className = 'ghost small'; lUp.textContent = '↑';
+          if (lIndex === 0) { lUp.disabled = true; lUp.style.opacity = '0.3'; }
+          lUp.onclick = (e) => {
+            e.preventDefault();
+            if (lIndex > 0) {
+              const temp = folder.links[lIndex - 1];
+              folder.links[lIndex - 1] = folder.links[lIndex];
+              folder.links[lIndex] = temp;
+              save(); render();
+            }
+          };
+
+          // 链接下移
+          const lDown = document.createElement('button');
+          lDown.className = 'ghost small'; lDown.textContent = '↓';
+          if (lIndex === folder.links.length - 1) { lDown.disabled = true; lDown.style.opacity = '0.3'; }
+          lDown.onclick = (e) => {
+            e.preventDefault();
+            if (lIndex < folder.links.length - 1) {
+              const temp = folder.links[lIndex + 1];
+              folder.links[lIndex + 1] = folder.links[lIndex];
+              folder.links[lIndex] = temp;
+              save(); render();
+            }
+          };
+
+          // 复制
+          const copyBtn = document.createElement('button');
+          copyBtn.className = 'ghost small'; copyBtn.textContent = '复制';
+          copyBtn.onclick = (e) => { e.preventDefault(); copyText(link.url); };
+
+          // 删除
+          const delLink = document.createElement('button');
+          delLink.className = 'danger small'; delLink.textContent = '✕';
+          delLink.onclick = (e) => {
+            e.preventDefault();
+            folder.links.splice(lIndex, 1);
+            save(); render();
+          };
+
+          linkActions.append(lUp, lDown, copyBtn, delLink);
+          item.append(titleLink, linkActions);
+          folderDiv.appendChild(item);
+        });
+      }
+
+      container.appendChild(folderDiv);
+
+      // 递归渲染子文件夹
+      if (folder.children && folder.children.length > 0) {
+        const subContainer = document.createElement('div');
+        subContainer.className = 'subfolder-container';
+        folderDiv.appendChild(subContainer);
+        renderFolderList(folder.children, subContainer); // 这里发生了递归
+      }
+    });
+  }
+
+  // 复制逻辑
+  function copyText(text) {
+    if (navigator.clipboard && window.is
