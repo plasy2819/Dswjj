@@ -3,14 +3,14 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>对话链接夹 - 树状版</title>
+<title>对话链接夹 - 树状版 (带备份)</title>
 <style>
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   body {
     margin: 0; padding: 16px; font-family: system-ui, -apple-system, sans-serif;
     background: #f4f5f7; color: #1f2328; min-height: 100vh;
   }
-  h1 { font-size: 18px; margin: 0 0 12px; }
+  h1 { font-size: 18px; margin: 0 0 12px; display: flex; align-items: center; justify-content: space-between; }
   button {
     border: none; border-radius: 6px; padding: 6px 10px; font-size: 13px;
     background: #2563eb; color: #fff; cursor: pointer; font-weight: 500;
@@ -19,9 +19,13 @@
   button.danger { background: #fee2e2; color: #dc2626; }
   button.small { padding: 4px 8px; font-size: 12px; }
   
-  .top-bar { margin-bottom: 16px; display: flex; gap: 8px; flex-wrap: wrap; }
-  
-  /* 展开面板区 */
+  .top-bar { margin-bottom: 16px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center;}
+  .sync-bar {
+    margin-bottom: 16px; padding: 10px; background: #e0f2fe; border-radius: 8px;
+    display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  }
+  .sync-bar span { font-size: 12px; color: #0369a1; }
+
   .form-panel {
     background: #fff; padding: 12px; border-radius: 12px; margin-bottom: 16px;
     box-shadow: 0 1px 3px rgba(0,0,0,.08); border: 1px solid #e5e7eb;
@@ -35,29 +39,20 @@
   }
   .submit-btn { width: 100%; padding: 12px; font-size: 15px; }
 
-  /* 树状容器 */
   .folder-container { margin-bottom: 12px; }
-  
   .folder {
     background: #fff; border-radius: 10px; padding: 10px;
     box-shadow: 0 1px 3px rgba(0,0,0,.08); border: 1px solid #e5e7eb;
     margin-bottom: 8px;
   }
-  
-  /* 嵌套子文件夹的样式：左侧缩进+虚线边框 */
   .subfolder-container {
-    margin-left: 16px;
-    padding-left: 12px;
-    border-left: 2px dashed #cbd5e1;
-    margin-top: 8px;
+    margin-left: 16px; padding-left: 12px;
+    border-left: 2px dashed #cbd5e1; margin-top: 8px;
   }
-
   .folder-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .folder-title { font-weight: 600; font-size: 14px; color: #111827; word-break: break-all; flex: 1; }
-  
   .folder-actions { display: flex; gap: 4px; flex-shrink: 0; }
   
-  /* 链接列表 */
   .link-item {
     display: flex; align-items: center; gap: 6px; 
     padding: 8px 0; border-top: 1px solid #f3f4f6; margin-top: 6px;
@@ -67,7 +62,6 @@
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
   .link-actions { display: flex; gap: 4px; flex-shrink: 0; }
-  
   .empty-hint { font-size: 12px; color: #9ca3af; padding: 8px 0; }
   
   .toast {
@@ -81,6 +75,16 @@
 <body>
 
 <h1>对话链接夹</h1>
+
+<!-- 备份同步区 -->
+<div class="sync-bar">
+  <span>跨设备同步：导出后在另一台设备导入</span>
+  <div>
+    <button id="exportBtn" class="ghost" style="font-size:12px;">导出备份</button>
+    <button id="importBtn" class="ghost" style="font-size:12px;">导入备份</button>
+    <input type="file" id="fileInput" accept=".json" style="display:none;">
+  </div>
+</div>
 
 <div class="top-bar">
   <button id="toggleFolderBtn" type="button">+ 新建根文件夹</button>
@@ -108,7 +112,8 @@
 
 <script>
 (function () {
-  const STORAGE_KEY = 'ds_links_v6';
+  // 升级到 v7
+  const STORAGE_KEY = 'ds_links_v7';
   let data = JSON.parse(localStorage.getItem(STORAGE_KEY)) || { folders: [{ name: '默认文件夹', links: [], children: [] }] };
 
   const foldersContainer = document.getElementById('foldersContainer');
@@ -116,6 +121,7 @@
   const linkForm = document.getElementById('linkForm');
   const toastEl = document.getElementById('toast');
 
+  // 数据结构清洗
   function normalizeData() {
     function traverse(folders) {
       folders.forEach(f => {
@@ -274,115 +280,143 @@
     });
   }
 
-  // === 补充被截断的复制函数，并兼容旧版浏览器 ===
   function copyText(text) {
     if (navigator.clipboard && window.isSecureContext) {
-      navigator.clipboard.writeText(text).then(() => {
-        toast('链接已复制');
-      }).catch(() => {
-        fallbackCopyText(text);
-      });
+      navigator.clipboard.writeText(text).then(() => toast('✅ 已复制')).catch(() => fallbackCopy(text));
     } else {
-      fallbackCopyText(text);
+      fallbackCopy(text);
     }
   }
 
-  function fallbackCopyText(text) {
-    const textArea = document.createElement("textarea");
-    textArea.value = text;
-    textArea.style.position = "fixed";
-    document.body.appendChild(textArea);
-    textArea.focus();
-    textArea.select();
-    try {
-      document.execCommand('copy');
-      toast('链接已复制');
-    } catch (err) {
-      toast('复制失败，请手动长按复制');
-    }
-    document.body.removeChild(textArea);
+  function fallbackCopy(text) {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand('copy'); toast('✅ 已复制'); } catch (err) { toast('❌ 复制失败'); }
+    document.body.removeChild(ta);
   }
 
-  // === 重要缺失：绑定所有按钮的点击事件 ===
+  function findFolderByName(folders, name) {
+    for (let f of folders) {
+      if (f.name === name) return f;
+      const found = findFolderByName(f.children, name);
+      if (found) return found;
+    }
+    return null;
+  }
 
-  // 1. 展开/收起新建文件夹面板
-  document.getElementById('toggleFolderBtn').onclick = () => {
-    folderForm.classList.toggle('show');
-    linkForm.classList.remove('show'); // 关掉另一个
+  // ---------------- 核心：导入与导出功能 ----------------
+  
+  // 导出功能
+  document.getElementById('exportBtn').onclick = () => {
+    // 把 JSON 数据转成字符串
+    const dataStr = JSON.stringify(data, null, 2);
+    // 生成 Blob 对象
+    const blob = new Blob([dataStr], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    
+    // 创建虚拟下载链接
+    const a = document.createElement('a');
+    a.href = url;
+    // 文件名带时间戳，防止覆盖
+    const date = new Date().toISOString().slice(0,10);
+    a.download = `对话链接夹备份_${date}.json`;
+    document.body.appendChild(a);
+    a.click();
+    
+    // 清理
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    toast('✅ 备份文件已下载');
   };
 
-  // 2. 展开/收起添加链接面板
+  // 导入功能（点击按钮触发隐藏的 input file）
+  document.getElementById('importBtn').onclick = () => {
+    document.getElementById('fileInput').click();
+  };
+
+  // 处理文件选择后的读取
+  document.getElementById('fileInput').onchange = (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      try {
+        const importedData = JSON.parse(event.target.result);
+        // 简单校验一下数据格式对不对
+        if (importedData && importedData.folders) {
+          data = importedData;
+          normalizeData(); // 兼容清洗
+          save();
+          render();
+          toast('✅ 导入成功！');
+        } else {
+          toast('❌ 文件格式不正确');
+        }
+      } catch (err) {
+        toast('❌ 解析文件失败');
+      }
+      // 清空 input，保证下次选同一个文件也能触发
+      e.target.value = '';
+    };
+    reader.readAsText(file);
+  };
+
+  // ---------------- UI 交互 ----------------
+
+  document.getElementById('toggleFolderBtn').onclick = () => {
+    folderForm.classList.toggle('show');
+    linkForm.classList.remove('show');
+    document.activeElement.blur();
+  };
   document.getElementById('toggleLinkBtn').onclick = () => {
     linkForm.classList.toggle('show');
     folderForm.classList.remove('show');
+    document.activeElement.blur();
   };
 
-  // 3. 保存新建的根文件夹
   document.getElementById('saveFolderBtn').onclick = () => {
+    document.activeElement.blur();
     const name = document.getElementById('folderNameInput').value.trim();
-    if (name) {
-      data.folders.push({ name: name, links: [], children: [] });
-      document.getElementById('folderNameInput').value = '';
-      save();
-      render();
-      folderForm.classList.remove('show');
-      toast('创建成功');
-    } else {
-      toast('请输入文件夹名称');
-    }
+    if (!name) return toast('请输入名称');
+    
+    data.folders.push({ name: name, links: [], children: [] });
+    save(); render();
+    document.getElementById('folderNameInput').value = '';
+    folderForm.classList.remove('show');
+    toast('✅ 根文件夹已创建');
   };
 
-  // 4. 保存新链接
   document.getElementById('saveLinkBtn').onclick = () => {
-    const title = document.getElementById('linkTitleInput').value.trim();
-    const url = document.getElementById('linkUrlInput').value.trim();
-    const folderName = document.getElementById('linkFolderInput').value.trim();
+    document.activeElement.blur();
+    const titleInput = document.getElementById('linkTitleInput').value.trim();
+    const urlInput = document.getElementById('linkUrlInput').value.trim();
+    const folderInput = document.getElementById('linkFolderInput').value.trim();
+
+    if (!urlInput) return toast('请输入链接');
+    if (!folderInput) return toast('请输入文件夹名');
+
+    let folder = findFolderByName(data.folders, folderInput);
+    if (!folder) {
+      folder = { name: folderInput, links: [], children: [] };
+      data.folders.push(folder);
+    }
+
+    folder.links.push({ title: titleInput || '未命名对话', url: urlInput });
+    save(); render();
     
-    if (!title || !url) {
-      toast('标题和链接不能为空');
-      return;
-    }
-
-    // 寻找目标文件夹（只要名字匹配就放进去）
-    let targetFolder = null;
-    function findFolder(folders) {
-      for (let f of folders) {
-        if (f.name === folderName) return f;
-        if (f.children && f.children.length > 0) {
-          let found = findFolder(f.children);
-          if (found) return found;
-        }
-      }
-      return null;
-    }
-
-    if (folderName) {
-      targetFolder = findFolder(data.folders);
-      if (!targetFolder) {
-        toast('找不到该文件夹，已放入默认文件夹');
-        targetFolder = data.folders[0];
-      }
-    } else {
-      targetFolder = data.folders[0]; // 默认
-    }
-
-    targetFolder.links.push({ title: title, url: url });
-    
-    // 清空输入框
     document.getElementById('linkTitleInput').value = '';
     document.getElementById('linkUrlInput').value = '';
-    document.getElementById('linkFolderInput').value = '';
-    
-    save();
-    render();
     linkForm.classList.remove('show');
-    toast('添加成功');
+    toast('✅ 已添加');
   };
 
-  // === 初始化渲染界面 ===
   render();
-
-})(); // 这里是你原本代码缺失的闭合符号
+})();
 </script>
 </body>
 </html>
