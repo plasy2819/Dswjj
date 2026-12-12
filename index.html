@@ -108,7 +108,6 @@
 
 <script>
 (function () {
-  // 升级版本号到 v6，全面支持树状结构
   const STORAGE_KEY = 'ds_links_v6';
   let data = JSON.parse(localStorage.getItem(STORAGE_KEY)) || { folders: [{ name: '默认文件夹', links: [], children: [] }] };
 
@@ -117,7 +116,6 @@
   const linkForm = document.getElementById('linkForm');
   const toastEl = document.getElementById('toast');
 
-  // 补全旧数据结构（如果是之前创建的没有 children 属性）
   function normalizeData() {
     function traverse(folders) {
       folders.forEach(f => {
@@ -140,19 +138,16 @@
     setTimeout(() => toastEl.classList.remove('show'), 2000);
   }
 
-  // 渲染树形结构
   function render() {
     foldersContainer.innerHTML = '';
     renderFolderList(data.folders, foldersContainer);
   }
 
-  // 核心：递归渲染文件夹
   function renderFolderList(folders, container) {
     folders.forEach((folder, fIndex) => {
       const folderDiv = document.createElement('div');
       folderDiv.className = 'folder';
 
-      // 文件夹头部
       const head = document.createElement('div');
       head.className = 'folder-head';
       
@@ -160,11 +155,9 @@
       title.className = 'folder-title';
       title.textContent = folder.name + ' (' + folder.links.length + ')';
 
-      // 文件夹操作按钮组
       const actions = document.createElement('div');
       actions.className = 'folder-actions';
 
-      // 上移
       const upBtn = document.createElement('button');
       upBtn.className = 'ghost small'; upBtn.textContent = '↑';
       if (fIndex === 0) { upBtn.disabled = true; upBtn.style.opacity = '0.3'; }
@@ -177,7 +170,6 @@
         }
       };
 
-      // 下移
       const downBtn = document.createElement('button');
       downBtn.className = 'ghost small'; downBtn.textContent = '↓';
       if (fIndex === folders.length - 1) { downBtn.disabled = true; downBtn.style.opacity = '0.3'; }
@@ -190,7 +182,6 @@
         }
       };
 
-      // 新建子文件夹
       const addSubBtn = document.createElement('button');
       addSubBtn.className = 'ghost small'; addSubBtn.textContent = '+子';
       addSubBtn.onclick = () => {
@@ -201,7 +192,6 @@
         }
       };
 
-      // 删除文件夹
       const delBtn = document.createElement('button');
       delBtn.className = 'danger small'; delBtn.textContent = '删';
       delBtn.onclick = () => {
@@ -215,7 +205,6 @@
       head.append(title, actions);
       folderDiv.appendChild(head);
 
-      // 链接列表渲染
       if (folder.links.length > 0) {
         folder.links.forEach((link, lIndex) => {
           const item = document.createElement('div');
@@ -230,7 +219,6 @@
           const linkActions = document.createElement('div');
           linkActions.className = 'link-actions';
 
-          // 链接上移
           const lUp = document.createElement('button');
           lUp.className = 'ghost small'; lUp.textContent = '↑';
           if (lIndex === 0) { lUp.disabled = true; lUp.style.opacity = '0.3'; }
@@ -244,7 +232,6 @@
             }
           };
 
-          // 链接下移
           const lDown = document.createElement('button');
           lDown.className = 'ghost small'; lDown.textContent = '↓';
           if (lIndex === folder.links.length - 1) { lDown.disabled = true; lDown.style.opacity = '0.3'; }
@@ -258,12 +245,10 @@
             }
           };
 
-          // 复制
           const copyBtn = document.createElement('button');
           copyBtn.className = 'ghost small'; copyBtn.textContent = '复制';
           copyBtn.onclick = (e) => { e.preventDefault(); copyText(link.url); };
 
-          // 删除
           const delLink = document.createElement('button');
           delLink.className = 'danger small'; delLink.textContent = '✕';
           delLink.onclick = (e) => {
@@ -280,16 +265,124 @@
 
       container.appendChild(folderDiv);
 
-      // 递归渲染子文件夹
       if (folder.children && folder.children.length > 0) {
         const subContainer = document.createElement('div');
         subContainer.className = 'subfolder-container';
         folderDiv.appendChild(subContainer);
-        renderFolderList(folder.children, subContainer); // 这里发生了递归
+        renderFolderList(folder.children, subContainer);
       }
     });
   }
 
-  // 复制逻辑
+  // === 补充被截断的复制函数，并兼容旧版浏览器 ===
   function copyText(text) {
-    if (navigator.clipboard && window.is
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(text).then(() => {
+        toast('链接已复制');
+      }).catch(() => {
+        fallbackCopyText(text);
+      });
+    } else {
+      fallbackCopyText(text);
+    }
+  }
+
+  function fallbackCopyText(text) {
+    const textArea = document.createElement("textarea");
+    textArea.value = text;
+    textArea.style.position = "fixed";
+    document.body.appendChild(textArea);
+    textArea.focus();
+    textArea.select();
+    try {
+      document.execCommand('copy');
+      toast('链接已复制');
+    } catch (err) {
+      toast('复制失败，请手动长按复制');
+    }
+    document.body.removeChild(textArea);
+  }
+
+  // === 重要缺失：绑定所有按钮的点击事件 ===
+
+  // 1. 展开/收起新建文件夹面板
+  document.getElementById('toggleFolderBtn').onclick = () => {
+    folderForm.classList.toggle('show');
+    linkForm.classList.remove('show'); // 关掉另一个
+  };
+
+  // 2. 展开/收起添加链接面板
+  document.getElementById('toggleLinkBtn').onclick = () => {
+    linkForm.classList.toggle('show');
+    folderForm.classList.remove('show');
+  };
+
+  // 3. 保存新建的根文件夹
+  document.getElementById('saveFolderBtn').onclick = () => {
+    const name = document.getElementById('folderNameInput').value.trim();
+    if (name) {
+      data.folders.push({ name: name, links: [], children: [] });
+      document.getElementById('folderNameInput').value = '';
+      save();
+      render();
+      folderForm.classList.remove('show');
+      toast('创建成功');
+    } else {
+      toast('请输入文件夹名称');
+    }
+  };
+
+  // 4. 保存新链接
+  document.getElementById('saveLinkBtn').onclick = () => {
+    const title = document.getElementById('linkTitleInput').value.trim();
+    const url = document.getElementById('linkUrlInput').value.trim();
+    const folderName = document.getElementById('linkFolderInput').value.trim();
+    
+    if (!title || !url) {
+      toast('标题和链接不能为空');
+      return;
+    }
+
+    // 寻找目标文件夹（只要名字匹配就放进去）
+    let targetFolder = null;
+    function findFolder(folders) {
+      for (let f of folders) {
+        if (f.name === folderName) return f;
+        if (f.children && f.children.length > 0) {
+          let found = findFolder(f.children);
+          if (found) return found;
+        }
+      }
+      return null;
+    }
+
+    if (folderName) {
+      targetFolder = findFolder(data.folders);
+      if (!targetFolder) {
+        toast('找不到该文件夹，已放入默认文件夹');
+        targetFolder = data.folders[0];
+      }
+    } else {
+      targetFolder = data.folders[0]; // 默认
+    }
+
+    targetFolder.links.push({ title: title, url: url });
+    
+    // 清空输入框
+    document.getElementById('linkTitleInput').value = '';
+    document.getElementById('linkUrlInput').value = '';
+    document.getElementById('linkFolderInput').value = '';
+    
+    save();
+    render();
+    linkForm.classList.remove('show');
+    toast('添加成功');
+  };
+
+  // === 初始化渲染界面 ===
+  render();
+
+})(); // 这里是你原本代码缺失的闭合符号
+</script>
+</body>
+</html>
